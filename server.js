@@ -127,6 +127,16 @@ loadLocations();
 var KEYED_LOCATIONS = {
   kelowna: { name: "Kelowna", envVar: "SM_API_KEY_KELOWNA", getKey: function() { return SM_API_KEY_KELOWNA; } }
 };
+// Shops whose booking form is turned OFF: comma-separated slugs in CHECKIN_OFF on
+// Railway, e.g. "reddeer". Clear it to turn the form back on. Enforced here, not
+// just on the page, because the iPads can run an old cached copy of the form.
+// Any shop without its own key files into the Red Deer account, so all of those
+// count as "reddeer".
+var CHECKIN_OFF = (process.env.CHECKIN_OFF || "").split(",").map(slugify).filter(Boolean);
+function isOff(raw) {
+  var slug = slugify(raw);
+  return CHECKIN_OFF.indexOf(KEYED_LOCATIONS[slug] ? slug : "reddeer") !== -1;
+}
 // Resolves a location slug to { key, locationId?, name }.
 // - no slug / reddeer  -> default key (Red Deer account)
 // - keyed location     -> its own API key (400 with a clear message if unconfigured)
@@ -330,9 +340,10 @@ app.get("/locations", function(req, res) {
   });
 });
 
-// Public: does this deployment require a device-access PIN? (boolean only \u2014 never the PIN itself)
+// Public: does this deployment require a device-access PIN (boolean only \u2014 never
+// the PIN itself), and is this shop's form turned off?
 app.get("/config", function(req, res) {
-  res.json({ pinRequired: !!pinForLoc(req.query.loc) });
+  res.json({ pinRequired: !!pinForLoc(req.query.loc), closed: isOff(req.query.loc) });
 });
 
 // Verify a device-access PIN server-side. The real PIN lives only in CHECKIN_PIN (env), never in the page.
@@ -349,6 +360,9 @@ app.post("/checkin", checkinLimiter, function(req, res) {
     return res.status(403).json({ error: "Unauthorized" });
   }
   var b = req.body || {};
+  if (isOff(b.location)) {
+    return res.status(410).json({ error: "Online check-in is closed at this location \u2014 please see the front desk." });
+  }
   var isFleet = b.customerType === "fleet";
 
   var invalid = validateCheckin(b);

@@ -79,3 +79,45 @@ test("declaration is server-side and mentions the key terms", function() {
   assert.match(srv.DECLARATION, /\$20 per day plus tax/);
   assert.match(srv.DECLARATION, /5 days/);
 });
+
+// --- Turning one shop's form off (CHECKIN_OFF) ------------------------------
+// Runs the real server in its own process per setting, because the setting is
+// read at boot. No Shopmonkey key is set, so nothing can reach a real account.
+var spawn = require("node:child_process").spawn;
+
+function withServer(off, fn) {
+  var port = 41000 + Math.floor(Math.random() * 8000);
+  var env = Object.assign({}, process.env, { PORT: String(port), CHECKIN_OFF: off, SM_API_KEY: "", SM_API_KEY_KELOWNA: "", CHECKIN_TOKEN: "t", VOIP_ENABLED: "" });
+  var child = spawn(process.execPath, ["server.js"], { cwd: __dirname, env: env, stdio: ["ignore", "pipe", "ignore"] });
+  var up = new Promise(function(resolve, reject) {
+    child.stdout.on("data", function(d) { if (/Server running/.test(String(d))) resolve(); });
+    child.on("exit", function() { reject(new Error("server exited early")); });
+  });
+  var base = "http://127.0.0.1:" + port;
+  return up.then(function() { return fn(base); }).finally(function() { child.kill(); });
+}
+function post(base, body) {
+  return fetch(base + "/checkin", { method: "POST", headers: { "Content-Type": "application/json", "X-Checkin-Token": "t" }, body: JSON.stringify(body) });
+}
+
+test("CHECKIN_OFF=reddeer refuses Red Deer and leaves Kelowna alone", async function() {
+  await withServer("reddeer", async function(base) {
+    // No location, the Red Deer slug, and any name that files into its account.
+    for (var loc of [undefined, "", "reddeer", "Red Deer", "mistertransmission106"]) {
+      var r = await post(base, Object.assign(goodIndividual(), { location: loc }));
+      assert.strictEqual(r.status, 410, "location " + loc);
+      assert.match((await r.json()).error, /front desk/);
+    }
+    var k = await post(base, Object.assign(goodIndividual(), { location: "kelowna" }));
+    assert.notStrictEqual(k.status, 410);
+    assert.strictEqual((await (await fetch(base + "/config")).json()).closed, true);
+    assert.strictEqual((await (await fetch(base + "/config?loc=kelowna")).json()).closed, false);
+  });
+});
+
+test("with CHECKIN_OFF empty, no shop is refused as closed", async function() {
+  await withServer("", async function(base) {
+    assert.strictEqual((await post(base, goodIndividual())).status === 410, false);
+    assert.strictEqual((await (await fetch(base + "/config")).json()).closed, false);
+  });
+});
