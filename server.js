@@ -4,6 +4,7 @@ var https = require("https");
 var path = require("path");
 var crypto = require("crypto");
 var fs = require("fs");
+var shopDay = require("./shop-day").shopDay;
 var app = express();
 app.set("trust proxy", 1); // Railway sits behind a proxy
 
@@ -133,10 +134,18 @@ var KEYED_LOCATIONS = {
 // Any shop without its own key files into the Red Deer account, so all of those
 // count as "reddeer".
 var CHECKIN_OFF = (process.env.CHECKIN_OFF || "").split(",").map(slugify).filter(Boolean);
-function isOff(raw) {
+function shopOf(raw) {
   var slug = slugify(raw);
-  return CHECKIN_OFF.indexOf(KEYED_LOCATIONS[slug] ? slug : "reddeer") !== -1;
+  return Object.prototype.hasOwnProperty.call(KEYED_LOCATIONS, slug) ? slug : "reddeer";
 }
+function isOff(raw) { return CHECKIN_OFF.indexOf(shopOf(raw)) !== -1; }
+// Closed days (booked closures, stat holidays, days the shop never opens) come
+// from the ops dashboard's shop calendar. Each shop's address there is a Railway
+// variable, not in this public repo. No address = the form ignores the calendar.
+var closedToday = shopDay({
+  reddeer: (process.env.SHOP_DAY_URL || "").trim(),
+  kelowna: (process.env.SHOP_DAY_URL_KELOWNA || "").trim()
+});
 // Resolves a location slug to { key, locationId?, name }.
 // - no slug / reddeer  -> default key (Red Deer account)
 // - keyed location     -> its own API key (400 with a clear message if unconfigured)
@@ -341,9 +350,14 @@ app.get("/locations", function(req, res) {
 });
 
 // Public: does this deployment require a device-access PIN (boolean only \u2014 never
-// the PIN itself), and is this shop's form turned off?
+// the PIN itself), is this shop's form turned off, and is the shop closed today?
 app.get("/config", function(req, res) {
-  res.json({ pinRequired: !!pinForLoc(req.query.loc), closed: isOff(req.query.loc) });
+  var loc = req.query.loc;
+  var off = isOff(loc);
+  (off ? Promise.resolve(false) : closedToday(shopOf(loc))).then(function(shut) {
+    res.set("Cache-Control", "no-store");   // the form asks again through the day
+    res.json({ pinRequired: !!pinForLoc(loc), closed: off, closedToday: shut });
+  });
 });
 
 // Verify a device-access PIN server-side. The real PIN lives only in CHECKIN_PIN (env), never in the page.

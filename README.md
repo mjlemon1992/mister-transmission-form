@@ -20,6 +20,8 @@ cleaner split (form here, backend there), re-point the Railway service **Source*
 
 ## Environment
 - `SM_API_KEY` — Shopmonkey JWT bearer token. Set on Railway, **not** in code.
+- `SHOP_DAY_URL` / `SHOP_DAY_URL_KELOWNA` — where to ask the ops dashboard whether the shop is open
+  today; the form goes dark on closed days. Set on Railway (this repo is public). See `shop-day.js`.
 
 ## Notes
 - **Fleet** customers (`customerType: "fleet"`): do **not** send `firstName`/`lastName` to

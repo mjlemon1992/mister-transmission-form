@@ -553,6 +553,7 @@ document.addEventListener("input", function(e) {
 </script>
 
 <div id="afterhours" style="position:fixed;inset:0;background:#000;z-index:2147483647;display:none;-webkit-tap-highlight-color:transparent;">
+  <div id="ah-note" style="position:absolute;left:0;right:0;bottom:36px;display:none;text-align:center;color:#666;font-size:14px;">Closed today</div>
   <div id="ah-pin" style="position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;">
     <input id="ah-pin-input" type="tel" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="off" style="font-size:28px;letter-spacing:12px;text-align:center;width:210px;padding:14px;border-radius:12px;border:1px solid #333;background:#111;color:#fff;outline:none;">
     <button id="ah-pin-btn" style="background:#E07020;border:none;border-radius:10px;padding:0 28px;height:46px;font-size:15px;font-weight:600;color:#fff;cursor:pointer;">Reopen</button>
@@ -568,22 +569,33 @@ document.addEventListener("input", function(e) {
   var ah = document.getElementById("afterhours");
   var pb = document.getElementById("ah-pin");
   var pi = document.getElementById("ah-pin-input");
+  var note = document.getElementById("ah-note");
   if (!ah) return;
   var bypass = false, holdTimer = null, pinTimer = null;
+  var shutOn = "";   // the day (on this tablet) the shop calendar last said "closed today"
   function within() {
     var d = new Date(); var h = d.getHours() + d.getMinutes() / 60;
     return OPEN <= CLOSE ? (h >= OPEN && h < CLOSE) : (h >= OPEN || h < CLOSE);
   }
-  var wasClosed = !within();   // remember overnight-closed state so we can refresh on reopen
+  // Why the form is dark: "hours" (overnight), "day" (closed on the shop calendar), "" = it isn't.
+  function why() {
+    if (!within()) return "hours";
+    return shutOn === new Date().toDateString() ? "day" : "";
+  }
+  var was = why();   // remember why we were closed so we can refresh on reopen
   function apply() {
-    var open = within();
+    var is = why();
     // Reopening after being closed (e.g. 6am) -> reload for a fresh form + latest deploy.
-    if (open && wasClosed) { location.reload(); return; }
-    wasClosed = !open;
-    if (open) { bypass = false; ah.style.display = "none"; pb.style.display = "none"; pi.value = ""; return; }
+    // Not if staff had already reopened a closed day: a customer may be halfway through the form.
+    if (!is && was && !(was === "day" && bypass)) { location.reload(); return; }
+    if (is !== was) bypass = false;   // a staff reopen lasts until the reason changes
+    was = is;
+    if (!is) { ah.style.display = "none"; pb.style.display = "none"; pi.value = ""; return; }
     if (bypass) { ah.style.display = "none"; return; }
+    note.style.display = is === "day" ? "block" : "none";
     ah.style.display = "block";
   }
+  window.__closedToday = function(shut) { shutOn = shut ? new Date().toDateString() : ""; apply(); };
   function showPin() { pb.style.display = "flex"; pi.value = ""; try { pi.focus(); } catch(e){} clearTimeout(pinTimer); pinTimer = setTimeout(function(){ pb.style.display = "none"; }, 15000); }
   function press() { holdTimer = setTimeout(showPin, 2000); }   // 2s hold reveals staff PIN
   function release() { clearTimeout(holdTimer); }
@@ -650,11 +662,31 @@ document.addEventListener("input", function(e) {
   BTN.addEventListener("click", verify);
   INP.addEventListener("keydown", function(e){ if (e.key === "Enter") verify(); });
   INP.addEventListener("input", function(){ if (ERR.textContent && ERR.textContent.indexOf("Checking") < 0) ERR.textContent = ""; });
-  // Ask the server whether a PIN is required for this deployment.
-  var c = new XMLHttpRequest();
-  c.open("GET", BACKEND + "/config?loc=" + encodeURIComponent(typeof LOC !== "undefined" ? LOC : ""), true);
-  c.onload = function(){ try { var cfg = JSON.parse(c.responseText); window.__pinRequired = !!cfg.pinRequired; if (cfg.closed) { document.getElementById("closed-screen").style.display = "flex"; return; } if (cfg.pinRequired && !window.__getPin()) show(); } catch(e){} };
-  c.send();
+  // Ask the server how this form should behave: is a PIN required, is the form
+  // turned off, is the shop closed today? Asked at load, every five minutes and
+  // whenever the screen wakes, so a closed day booked or cancelled during the day
+  // reaches the tablet by itself. No answer changes nothing.
+  var askedAt = 0, wasOff = false;
+  function ask(first){
+    askedAt = Date.now();
+    var c = new XMLHttpRequest();
+    c.open("GET", BACKEND + "/config?loc=" + encodeURIComponent(typeof LOC !== "undefined" ? LOC : ""), true);
+    c.onload = function(){
+      if (c.status !== 200) return;
+      try {
+        var cfg = JSON.parse(c.responseText);
+        window.__pinRequired = !!cfg.pinRequired;
+        if (window.__closedToday) window.__closedToday(!!cfg.closedToday);
+        if (cfg.closed) { wasOff = true; document.getElementById("closed-screen").style.display = "flex"; return; }
+        if (wasOff) { location.reload(); return; }
+        if (first && cfg.pinRequired && !window.__getPin()) show();
+      } catch(e){}
+    };
+    c.send();
+  }
+  ask(true);
+  setInterval(function(){ if (Date.now() - askedAt >= 5 * 60 * 1000) ask(); }, 15000);
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) ask(); });
 })();
 </script>
 </body>
